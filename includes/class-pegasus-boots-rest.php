@@ -169,6 +169,21 @@ class Xophz_Compass_Pegasus_Boots_REST extends Xophz_Compass_REST_Controller {
 			}
 			$existing['robots_ai_rules'] = $clean_rules;
 		}
+		if ( isset( $raw['robots_sitemaps_enabled'] ) ) {
+			$existing['robots_sitemaps_enabled'] = (bool) $raw['robots_sitemaps_enabled'];
+		}
+		if ( isset( $raw['robots_extra_sitemaps'] ) && is_array( $raw['robots_extra_sitemaps'] ) ) {
+			$existing['robots_extra_sitemaps'] = $this->sanitize_sitemap_entries( $raw['robots_extra_sitemaps'] );
+		}
+		if ( isset( $raw['robots_custom_rules'] ) ) {
+			$existing['robots_custom_rules'] = sanitize_textarea_field( (string) $raw['robots_custom_rules'] );
+		}
+		if ( isset( $raw['robots_domain_overrides'] ) && is_array( $raw['robots_domain_overrides'] ) ) {
+			$existing['robots_domain_overrides'] = $this->sanitize_domain_overrides( $raw['robots_domain_overrides'] );
+		}
+		if ( isset( $raw['strip_rsd_link'] ) ) {
+			$existing['strip_rsd_link'] = (bool) $raw['strip_rsd_link'];
+		}
 
 		update_option( self::OPTION_KEY, $existing, false );
 
@@ -204,7 +219,8 @@ class Xophz_Compass_Pegasus_Boots_REST extends Xophz_Compass_REST_Controller {
 		$settings      = $this->get_sanitized_settings();
 
 		$data = array(
-			'directives' => $robots_engine->generate_ai_directives( $settings ),
+			'directives' => $robots_engine->generate_directives( $settings ),
+			'sitemaps'   => $robots_engine->resolve_sitemaps( $settings ),
 		);
 
 		return $this->success( $data );
@@ -272,6 +288,11 @@ class Xophz_Compass_Pegasus_Boots_REST extends Xophz_Compass_REST_Controller {
 			'schema_entities_enabled'       => true,
 			'same_as_links'                 => array(),
 			'robots_governance_enabled'     => true,
+			'robots_sitemaps_enabled'       => true,
+			'robots_extra_sitemaps'         => array(),
+			'robots_custom_rules'           => '',
+			'robots_domain_overrides'       => array(),
+			'strip_rsd_link'                => true,
 			'robots_ai_rules'               => array(
 				'perplexitybot'      => 'allow',
 				'gptbot'             => 'allow',
@@ -290,5 +311,62 @@ class Xophz_Compass_Pegasus_Boots_REST extends Xophz_Compass_REST_Controller {
 
 		$stored = get_option( self::OPTION_KEY, array() );
 		return wp_parse_args( is_array( $stored ) ? $stored : array(), $defaults );
+	}
+
+	/**
+	 * Sanitize extra sitemap URLs or site-relative paths.
+	 *
+	 * @param array<int, mixed> $entries
+	 * @return array<int, string>
+	 */
+	protected function sanitize_sitemap_entries( array $entries ): array {
+		$clean_entries = array();
+		foreach ( $entries as $entry ) {
+			if ( ! is_scalar( $entry ) ) {
+				continue;
+			}
+			$value = wp_strip_all_tags( (string) $entry );
+			$value = trim( (string) preg_replace( '/[\r\n\x00-\x1f]/', '', $value ) );
+			if ( '' === $value || preg_match( '/\s/', $value ) ) {
+				continue;
+			}
+			if ( 0 === strpos( $value, '/' ) && 0 !== strpos( $value, '//' ) ) {
+				$clean_entries[] = $value;
+				continue;
+			}
+			$url = esc_url_raw( $value, array( 'http', 'https' ) );
+			if ( ! empty( $url ) ) {
+				$clean_entries[] = $url;
+			}
+		}
+
+		return array_values( array_unique( $clean_entries ) );
+	}
+
+	/**
+	 * Sanitize host-keyed domain overrides for multi-domain blogs.
+	 *
+	 * @param array<string, mixed> $raw_overrides
+	 * @return array<string, array<string, mixed>>
+	 */
+	protected function sanitize_domain_overrides( array $raw_overrides ): array {
+		$clean_overrides = array();
+		foreach ( $raw_overrides as $host => $config ) {
+			$clean_host = (string) preg_replace( '/[^a-z0-9.-]/', '', strtolower( trim( (string) $host ) ) );
+			if ( '' === $clean_host || ! is_array( $config ) ) {
+				continue;
+			}
+			$clean_overrides[ $clean_host ] = array(
+				'disallow_all' => ! empty( $config['disallow_all'] ),
+				'custom_rules' => isset( $config['custom_rules'] )
+					? sanitize_textarea_field( (string) $config['custom_rules'] )
+					: '',
+				'sitemaps'     => isset( $config['sitemaps'] ) && is_array( $config['sitemaps'] )
+					? $this->sanitize_sitemap_entries( $config['sitemaps'] )
+					: array(),
+			);
+		}
+
+		return $clean_overrides;
 	}
 }

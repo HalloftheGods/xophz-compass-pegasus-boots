@@ -24,7 +24,23 @@ class Xophz_Compass_Pegasus_Boots_LLMS {
 	public function init(): void {
 		add_action( 'init', array( $this, 'add_rewrite_rules' ) );
 		add_filter( 'query_vars', array( $this, 'add_query_vars' ) );
-		add_action( 'template_redirect', array( $this, 'handle_request' ) );
+		add_filter( 'redirect_canonical', array( $this, 'prevent_canonical_redirect' ), 10, 2 );
+		add_action( 'template_redirect', array( $this, 'handle_request' ), 5 );
+	}
+
+	/**
+	 * Prevent WordPress canonical trailing-slash redirect on /llms.txt and /llms-full.txt.
+	 *
+	 * @param string|false $redirect_url  Proposed redirect URL or false.
+	 * @param string       $requested_url Original requested URL.
+	 * @return string|false
+	 */
+	public function prevent_canonical_redirect( $redirect_url, $requested_url ) {
+		if ( ! empty( get_query_var( 'pegasus_boots_llms' ) ) || ! empty( get_query_var( 'pegasus_boots_llms_full' ) ) ) {
+			return false;
+		}
+
+		return $redirect_url;
 	}
 
 	/**
