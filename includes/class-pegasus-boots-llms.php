@@ -104,64 +104,104 @@ class Xophz_Compass_Pegasus_Boots_LLMS {
 	 * @return string
 	 */
 	public function generate_standard_manifest( array $settings = array() ): string {
-		$site_name = get_bloginfo( 'name' );
-		$site_desc = get_bloginfo( 'description' );
-		$site_url  = home_url( '/' );
+		$site_name = $this->clean_text( (string) get_bloginfo( 'name' ) );
+		$site_desc = $this->clean_text( (string) get_bloginfo( 'description' ) );
 
-		$output  = "# " . esc_html( $site_name ) . "\n\n";
-		if ( ! empty( $site_desc ) ) {
-			$output .= "> " . esc_html( $site_desc ) . "\n\n";
+		$output = '# ' . $site_name . "\n\n";
+		if ( '' !== $site_desc ) {
+			$output .= '> ' . $site_desc . "\n\n";
 		}
 
-		$notes = isset( $settings['llms_notes'] ) ? trim( (string) $settings['llms_notes'] ) : '';
-		if ( ! empty( $notes ) ) {
+		$notes = isset( $settings['llms_notes'] ) ? $this->clean_text( (string) $settings['llms_notes'] ) : '';
+		if ( '' !== $notes ) {
 			$output .= "## Information for LLMs\n\n";
-			$output .= esc_html( $notes ) . "\n\n";
+			$output .= $notes . "\n\n";
 		}
 
-		// Core Pages
-		$output .= "## Core Navigation & Documents\n\n";
-		$pages = get_pages( array(
-			'number'      => 15,
+		$excluded_ids = $this->get_excluded_page_ids();
+		$pages        = get_pages( array(
+			'number'      => 25,
 			'sort_column' => 'menu_order,post_title',
 			'post_status' => 'publish',
 		) );
 
-		foreach ( $pages as $page ) {
-			$title = esc_html( $page->post_title );
-			$link  = esc_url( get_permalink( $page ) );
-			$desc  = ! empty( $page->post_excerpt ) ? wp_strip_all_tags( $page->post_excerpt ) : '';
-			if ( empty( $desc ) ) {
-				$desc = wp_trim_words( wp_strip_all_tags( $page->post_content ), 20, '...' );
+		$core_lines = array();
+		foreach ( (array) $pages as $page ) {
+			if ( ! ( $page instanceof WP_Post ) || in_array( (int) $page->ID, $excluded_ids, true ) ) {
+				continue;
 			}
-			$output .= "- [{$title}]({$link}): {$desc}\n";
+			$title    = $this->clean_text( (string) $page->post_title );
+			$link     = esc_url_raw( (string) get_permalink( $page ) );
+			$raw_desc = ! empty( $page->post_excerpt ) ? (string) $page->post_excerpt : (string) $page->post_content;
+			$desc     = wp_trim_words( $this->clean_text( $raw_desc ), 20, '...' );
+			$core_lines[] = '' !== $desc
+				? "- [{$title}]({$link}): {$desc}"
+				: "- [{$title}]({$link})";
+			if ( count( $core_lines ) >= 15 ) {
+				break;
+			}
 		}
-		$output .= "\n";
 
-		// Public Post Types
+		if ( ! empty( $core_lines ) ) {
+			$output .= "## Core Navigation & Documents\n\n";
+			$output .= implode( "\n", $core_lines ) . "\n\n";
+		}
+
 		$post_types = isset( $settings['llms_post_types'] ) && is_array( $settings['llms_post_types'] )
 			? $settings['llms_post_types']
 			: array( 'post' );
 
+		$has_commerce = class_exists( 'Xophz_Compass_Pegasus_Boots_Commerce' ) && Xophz_Compass_Pegasus_Boots_Commerce::is_woocommerce_active();
+		if ( $has_commerce && in_array( 'product', $post_types, true ) ) {
+			$catalog_sections = Xophz_Compass_Pegasus_Boots_Commerce::render_llms_catalog_sections( 50 );
+			if ( '' !== $catalog_sections ) {
+				$output .= $catalog_sections . "\n";
+			}
+		}
+
 		if ( in_array( 'post', $post_types, true ) ) {
-			$output .= "## Articles & Insights\n\n";
 			$posts = get_posts( array(
+				'post_type'   => 'post',
 				'numberposts' => 20,
 				'post_status' => 'publish',
 			) );
+			if ( ! empty( $posts ) ) {
+				$output .= "## Articles & Insights\n\n";
+				foreach ( $posts as $post ) {
+					$output .= $this->format_standard_post_line( $post ) . "\n";
+				}
+				$output .= "\n";
+			}
+		}
 
-			foreach ( $posts as $post ) {
-				$title = esc_html( $post->post_title );
-				$link  = esc_url( get_permalink( $post ) );
-				$desc  = wp_trim_words( wp_strip_all_tags( $post->post_content ), 20, '...' );
-				$output .= "- [{$title}]({$link}): {$desc}\n";
+		foreach ( $post_types as $pt ) {
+			if ( in_array( $pt, array( 'page', 'post', 'product' ), true ) ) {
+				continue;
+			}
+			$cpt_posts = get_posts( array(
+				'post_type'   => $pt,
+				'numberposts' => 20,
+				'post_status' => 'publish',
+			) );
+			if ( empty( $cpt_posts ) ) {
+				continue;
+			}
+			$output .= '## ' . $this->resolve_post_type_heading( (string) $pt ) . "\n\n";
+			foreach ( $cpt_posts as $cpt_post ) {
+				$output .= $this->format_standard_post_line( $cpt_post ) . "\n";
 			}
 			$output .= "\n";
 		}
 
-		// Optional Full link
 		$output .= "## Full Content Manifest\n\n";
-		$output .= "- [Full Deep Manifest](" . esc_url( home_url( '/llms-full.txt' ) ) . "): Comprehensive plain text markdown feed.\n";
+		$output .= '- [Full Deep Manifest](' . esc_url_raw( home_url( '/llms-full.txt' ) ) . "): Comprehensive plain text markdown feed.\n";
+		if ( class_exists( 'Xophz_Compass_Pegasus_Boots_Robots' ) ) {
+			$robots   = new Xophz_Compass_Pegasus_Boots_Robots();
+			$sitemaps = $robots->detect_active_sitemaps();
+			foreach ( $sitemaps as $sitemap_url ) {
+				$output .= '- [XML Sitemap](' . esc_url_raw( $sitemap_url ) . "): Machine-readable sitemap index.\n";
+			}
+		}
 
 		return $output;
 	}
@@ -173,26 +213,134 @@ class Xophz_Compass_Pegasus_Boots_LLMS {
 	 * @return string
 	 */
 	public function generate_full_manifest( array $settings = array() ): string {
-		$site_name = get_bloginfo( 'name' );
-		$output = "# " . esc_html( $site_name ) . " (Full Deep Manifest)\n\n";
+		$site_name = $this->clean_text( (string) get_bloginfo( 'name' ) );
+		$output    = '# ' . $site_name . " (Full Deep Manifest)\n\n";
 
-		$posts = get_posts( array(
-			'numberposts' => 30,
-			'post_status' => 'publish',
-		) );
+		$notes = isset( $settings['llms_notes'] ) ? $this->clean_text( (string) $settings['llms_notes'] ) : '';
+		if ( '' !== $notes ) {
+			$output .= "## Information for LLMs\n\n" . $notes . "\n\n";
+		}
 
-		foreach ( $posts as $post ) {
-			$output .= "---\n";
-			$output .= "# " . esc_html( $post->post_title ) . "\n";
-			$output .= "URL: " . esc_url( get_permalink( $post ) ) . "\n\n";
-			if ( class_exists( 'Xophz_Compass_Markdown' ) ) {
-				$output .= Xophz_Compass_Markdown::from_post( $post );
-			} else {
-				$output .= wp_strip_all_tags( $post->post_content );
+		$has_commerce = class_exists( 'Xophz_Compass_Pegasus_Boots_Commerce' ) && Xophz_Compass_Pegasus_Boots_Commerce::is_woocommerce_active();
+		if ( $has_commerce ) {
+			$fulfillment = Xophz_Compass_Pegasus_Boots_Commerce::render_fulfillment_markdown();
+			if ( '' !== $fulfillment ) {
+				$output .= "## Store, Pickup & Shipping\n\n" . $fulfillment . "\n\n";
 			}
-			$output .= "\n\n";
+		}
+
+		$post_types   = isset( $settings['llms_post_types'] ) && is_array( $settings['llms_post_types'] )
+			? $settings['llms_post_types']
+			: array( 'post' );
+		$excluded_ids = $this->get_excluded_page_ids();
+
+		if ( in_array( 'page', $post_types, true ) ) {
+			$pages = get_pages( array(
+				'number'      => 30,
+				'sort_column' => 'menu_order,post_title',
+				'post_status' => 'publish',
+			) );
+			$rendered_pages = array();
+			foreach ( (array) $pages as $page ) {
+				if ( ! ( $page instanceof WP_Post ) || in_array( (int) $page->ID, $excluded_ids, true ) ) {
+					continue;
+				}
+				$rendered_pages[] = $this->render_full_entry( $page );
+			}
+			if ( ! empty( $rendered_pages ) ) {
+				$output .= "## Pages\n\n" . implode( "\n\n", $rendered_pages ) . "\n\n";
+			}
+		}
+
+		if ( in_array( 'post', $post_types, true ) ) {
+			$posts = get_posts( array(
+				'post_type'   => 'post',
+				'numberposts' => 30,
+				'post_status' => 'publish',
+			) );
+			if ( ! empty( $posts ) ) {
+				$output .= "## Articles & Insights\n\n";
+				foreach ( $posts as $post ) {
+					$output .= $this->render_full_entry( $post ) . "\n\n";
+				}
+			}
+		}
+
+		if ( $has_commerce && in_array( 'product', $post_types, true ) ) {
+			$products_md = Xophz_Compass_Pegasus_Boots_Commerce::render_llms_full_products( 200 );
+			if ( '' !== $products_md ) {
+				$output .= $products_md . "\n";
+			}
+		}
+
+		foreach ( $post_types as $pt ) {
+			if ( in_array( $pt, array( 'page', 'post', 'product' ), true ) ) {
+				continue;
+			}
+			$cpt_posts = get_posts( array(
+				'post_type'   => $pt,
+				'numberposts' => 30,
+				'post_status' => 'publish',
+			) );
+			if ( empty( $cpt_posts ) ) {
+				continue;
+			}
+			$output .= '## ' . $this->resolve_post_type_heading( (string) $pt ) . "\n\n";
+			foreach ( $cpt_posts as $cpt_post ) {
+				$output .= $this->render_full_entry( $cpt_post ) . "\n\n";
+			}
 		}
 
 		return $output;
+	}
+
+	/**
+	 * @return array<int, int>
+	 */
+	protected function get_excluded_page_ids(): array {
+		if ( class_exists( 'Xophz_Compass_Pegasus_Boots_Commerce' ) ) {
+			return Xophz_Compass_Pegasus_Boots_Commerce::get_transactional_page_ids();
+		}
+
+		return array();
+	}
+
+	protected function clean_text( string $text ): string {
+		if ( class_exists( 'Xophz_Compass_Pegasus_Boots_Commerce' ) ) {
+			return Xophz_Compass_Pegasus_Boots_Commerce::clean_plain_text( $text );
+		}
+
+		$plain = wp_strip_all_tags( $text );
+		return trim( html_entity_decode( $plain, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+	}
+
+	protected function format_standard_post_line( WP_Post $post ): string {
+		$title = $this->clean_text( (string) $post->post_title );
+		$link  = esc_url_raw( (string) get_permalink( $post ) );
+		$raw   = ! empty( $post->post_excerpt ) ? (string) $post->post_excerpt : (string) $post->post_content;
+		$desc  = wp_trim_words( $this->clean_text( $raw ), 20, '...' );
+
+		return '' !== $desc ? "- [{$title}]({$link}): {$desc}" : "- [{$title}]({$link})";
+	}
+
+	protected function render_full_entry( WP_Post $post ): string {
+		$title = $this->clean_text( (string) $post->post_title );
+		$link  = esc_url_raw( (string) get_permalink( $post ) );
+		$body  = class_exists( 'Xophz_Compass_Markdown' )
+			? Xophz_Compass_Markdown::from_post( $post )
+			: $this->clean_text( (string) $post->post_content );
+
+		return "---\n### {$title}\nURL: {$link}\n\n{$body}";
+	}
+
+	protected function resolve_post_type_heading( string $post_type ): string {
+		if ( function_exists( 'get_post_type_object' ) ) {
+			$obj = get_post_type_object( $post_type );
+			if ( $obj && isset( $obj->labels->name ) && '' !== (string) $obj->labels->name ) {
+				return $this->clean_text( (string) $obj->labels->name );
+			}
+		}
+
+		return ucwords( str_replace( array( '-', '_' ), ' ', $post_type ) );
 	}
 }

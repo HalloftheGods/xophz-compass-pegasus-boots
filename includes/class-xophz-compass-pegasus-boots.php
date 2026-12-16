@@ -63,6 +63,7 @@ class Xophz_Compass_Pegasus_Boots extends Xophz_Compass_Plugin_Base {
 	private function load_dependencies(): void {
 		$inc = plugin_dir_path( __FILE__ );
 
+		require_once $inc . 'class-pegasus-boots-commerce.php';
 		require_once $inc . 'class-pegasus-boots-llms.php';
 		require_once $inc . 'class-pegasus-boots-negotiator.php';
 		require_once $inc . 'class-pegasus-boots-schema.php';

@@ -76,7 +76,9 @@ class Xophz_Compass_Pegasus_Boots_Telemetry {
 
 		// Append recent event (capped at 25)
 		$current_path = isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '/';
-		$is_markdown  = Xophz_Compass_AI_Detector::wants_markdown();
+		$is_markdown  = class_exists( 'Xophz_Compass_Pegasus_Boots_Negotiator' )
+			? Xophz_Compass_Pegasus_Boots_Negotiator::should_serve_markdown()
+			: Xophz_Compass_AI_Detector::wants_markdown();
 
 		$event = array(
 			'bot'       => $bot_name,
